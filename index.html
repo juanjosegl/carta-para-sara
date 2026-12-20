@@ -420,6 +420,8 @@
   <img id="lbImg" alt="">
 </div>
 
+<audio id="bgm" src="musica/vals.m4a" loop preload="auto"></audio>
+
 <button class="music" id="musicBtn" aria-label="Reproducir la música" aria-pressed="false">
   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>
 </button>
@@ -554,176 +556,20 @@ let dawn = 0;
 })();
 
 /* ================= Música: vals original para piano y cuerdas =================
-   Compuesto para esta carta, al estilo de un vals de película:
-   empieza nostálgico (re menor), se vuelve cálido (fa mayor)
-   y termina con esperanza (re mayor). */
+   Es un archivo de audio normal (musica/vals.m4a) para que suene en cualquier celular,
+   también en iPhone con el modo silencio activado. Se genera con herramientas/vals.html. */
 const musicBtn = document.getElementById('musicBtn');
-const Waltz = (function(){
-  let ctx, master, timer, nextTime = 0, idx = 0, playing = false;
-  const BPM = 104, BEAT = 60 / BPM;
-  const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
-
-  // acordes: [bajo, voces del acompañamiento]
-  const C = {
-    Dm:[50,[57,62,65]], Gm:[43,[58,62,67]], C:[48,[55,60,64]], F:[41,[57,60,65]],
-    A7:[45,[55,61,64]], Bb:[46,[58,62,65]], Em7b5:[52,[55,58,62]], C7:[48,[58,60,64]],
-    D:[50,[57,62,66]]
-  };
-  // cada compás: [acorde, [[nota, tiempos], ...]]
-  const A = [
-    ['Dm',[[65,1.5],[64,.5],[62,1]]], ['Dm',[[69,2],[65,1]]],
-    ['Gm',[[67,1.5],[69,.5],[70,1]]], ['Gm',[[74,3]]],
-    ['C', [[72,1.5],[70,.5],[69,1]]], ['C', [[67,2],[64,1]]],
-    ['F', [[65,1],[69,1],[72,1]]],    ['A7',[[76,2],[73,1]]],
-    ['Dm',[[74,1.5],[72,.5],[69,1]]], ['Dm',[[65,2],[69,1]]],
-    ['Bb',[[70,1],[74,1],[77,1]]],    ['Gm',[[74,1.5],[72,.5],[70,1]]],
-    ['Em7b5',[[67,1],[70,1],[74,1]]], ['A7',[[73,1.5],[69,.5],[67,1]]],
-    ['Dm',[[65,1],[64,.5],[65,.5],[62,1]]], ['A7',[[64,1],[69,2]]]
-  ];
-  const B = [
-    ['F', [[69,1],[72,1],[77,1]]],    ['C', [[76,2],[74,.5],[72,.5]]],
-    ['Dm',[[74,1.5],[76,.5],[77,1]]], ['Bb',[[74,3]]],
-    ['F', [[72,1],[69,1],[72,1]]],    ['C', [[76,1.5],[74,.5],[72,1]]],
-    ['Bb',[[74,1],[77,1],[74,1]]],    ['C7',[[72,3]]],
-    ['F', [[77,1.5],[76,.5],[72,1]]], ['A7',[[73,1.5],[76,.5],[79,1]]],
-    ['Dm',[[77,2],[74,1]]],           ['Bb',[[70,1],[74,1],[77,1]]],
-    ['Gm',[[79,1.5],[77,.5],[74,1]]], ['C', [[76,1.5],[74,.5],[72,1]]],
-    ['F', [[72,1],[77,2]]],           ['A7',[[76,1],[73,1],[69,1]]]
-  ];
-  const END = [
-    ['Dm',[[65,1.5],[64,.5],[62,1]]], ['Gm',[[67,1.5],[69,.5],[70,1]]],
-    ['C', [[72,1.5],[70,.5],[69,1]]], ['F', [[69,2],[72,1]]],
-    ['Bb',[[74,1.5],[72,.5],[70,1]]], ['Em7b5',[[67,1],[70,1],[74,1]]],
-    ['A7',[[73,2],[76,1]]],           ['D', [[74,3]]]
-  ];
-  // secciones con su intensidad (cuerdas) y si la melodía va doblada
-  const form = [[A,.035,false],[B,.07,true],[END,.05,false]];
-
-  // convertimos la partitura en eventos con tiempo en "tiempos"
-  const events = [];
-  let bar = 0;
-  for (const [section, padLevel, doubled] of form){
-    section.forEach(([ch, mel], i) => {
-      const b0 = bar * 3, [bass, voices] = C[ch];
-      const last = section === END && i === section.length - 1;
-      events.push({b:b0, type:'pad', notes:voices, dur: last ? 6 : 3, vel: last ? padLevel*1.4 : padLevel});
-      events.push({b:b0, type:'piano', n:bass, dur:3, vel:.42});
-      if (!last){
-        events.push({b:b0+1, type:'chord', notes:voices, vel:.11});
-        events.push({b:b0+2, type:'chord', notes:voices, vel:.095});
-      } else {
-        events.push({b:b0, type:'chord', notes:[...voices, 69], vel:.14, roll:true});
-      }
-      let t = 0;
-      for (const [n, d] of mel){
-        events.push({b:b0+t, type:'piano', n, dur:d, vel:.34, lead:true});
-        if (doubled) events.push({b:b0+t, type:'piano', n:n-12, dur:d, vel:.13});
-        t += d;
-      }
-      bar++;
-    });
-  }
-  events.sort((a,b) => a.b - b.b);
-  const LOOP = bar * 3 + 6;   // un respiro antes de volver a empezar
-
-  function reverb(){
-    const len = ctx.sampleRate * 3.4, buf = ctx.createBuffer(2, len, ctx.sampleRate);
-    for (let c = 0; c < 2; c++){
-      const d = buf.getChannelData(c);
-      for (let i = 0; i < len; i++) d[i] = (Math.random()*2-1) * Math.pow(1 - i/len, 3);
-    }
-    const r = ctx.createConvolver(); r.buffer = buf; return r;
-  }
-  function piano(m, t, vel){
-    const f = mtof(m);
-    const ring = Math.min(4.5, 1.6 + (84 - m) * .05);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(.0001, t);
-    env.gain.exponentialRampToValueAtTime(vel, t + .005);
-    env.gain.exponentialRampToValueAtTime(vel * .35, t + .35);
-    env.gain.exponentialRampToValueAtTime(.0001, t + ring);
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(Math.min(9000, f * 9), t);
-    lp.frequency.exponentialRampToValueAtTime(Math.max(500, f * 2.5), t + .8);
-    lp.connect(env); env.connect(master);
-    [[1,'sine',1,0],[1,'triangle',.35,3],[2,'sine',.32,.6],[3,'sine',.12,.35],[4.02,'sine',.05,.2]].forEach(([mul,type,amp,dec]) => {
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = type; o.frequency.value = f * mul;
-      if (type === 'triangle') o.detune.value = dec;
-      g.gain.setValueAtTime(amp, t);
-      if (mul > 1) g.gain.exponentialRampToValueAtTime(.0001, t + dec);
-      o.connect(g); g.connect(lp);
-      o.start(t); o.stop(t + ring + .05);
-    });
-  }
-  function pad(notes, t, dur, level){
-    const end = t + dur * BEAT;
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(.0001, t);
-    env.gain.linearRampToValueAtTime(level, t + Math.min(.9, dur*BEAT*.4));
-    env.gain.setValueAtTime(level, end - .1);
-    env.gain.linearRampToValueAtTime(.0001, end + 1.2);
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1100; lp.Q.value = .5;
-    lp.connect(env); env.connect(master);
-    for (const m of notes){
-      for (const cents of [-7, 0, 7]){
-        const o = ctx.createOscillator();
-        o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = cents;
-        const g = ctx.createGain(); g.gain.value = 1 / (notes.length * 3);
-        o.connect(g); g.connect(lp);
-        o.start(t); o.stop(end + 1.3);
-      }
-    }
-  }
-  function play(ev, t){
-    const human = () => (Math.random() - .5) * .012;
-    const v = x => x * (.9 + Math.random() * .2);
-    if (ev.type === 'piano') piano(ev.n, t + human(), v(ev.vel));
-    else if (ev.type === 'chord') ev.notes.forEach((n, i) => piano(n, t + human() + (ev.roll ? i * .06 : 0), v(ev.vel)));
-    else if (ev.type === 'pad') pad(ev.notes, t, ev.dur, ev.vel);
-  }
-  function schedule(){
-    while (nextTime < ctx.currentTime + .3){
-      const ev = events[idx];
-      play(ev, nextTime);
-      const nx = events[idx + 1];
-      const gap = nx ? nx.b - ev.b : LOOP - ev.b;
-      idx = nx ? idx + 1 : 0;
-      nextTime += gap * BEAT;
-    }
-  }
-  function start(){
-    if (!ctx){
-      ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -16; comp.ratio.value = 3;
-      comp.connect(ctx.destination);
-      master = ctx.createGain(); master.gain.value = 0;
-      const dry = ctx.createGain(); dry.gain.value = .85;
-      const wet = ctx.createGain(); wet.gain.value = .38;
-      const verb = reverb();
-      master.connect(dry); dry.connect(comp);
-      master.connect(verb); verb.connect(wet); wet.connect(comp);
-    }
-    ctx.resume();
-    idx = 0; nextTime = ctx.currentTime + .2;
-    master.gain.cancelScheduledValues(ctx.currentTime);
-    master.gain.setValueAtTime(master.gain.value, ctx.currentTime);
-    master.gain.linearRampToValueAtTime(.8, ctx.currentTime + 2);
-    clearInterval(timer); timer = setInterval(schedule, 50);
-    playing = true;
-  }
-  function stop(){
-    if (!ctx) return;
-    master.gain.cancelScheduledValues(ctx.currentTime);
-    master.gain.setValueAtTime(master.gain.value, ctx.currentTime);
-    master.gain.linearRampToValueAtTime(0, ctx.currentTime + .8);
-    clearInterval(timer);
-    playing = false;
-  }
-  return { start, stop, get playing(){ return playing; } };
-})();
+const bgm = document.getElementById('bgm');
+const Waltz = {
+  start(){
+    const p = bgm.play();
+    if (p && p.catch) p.catch(() => setMusicUI(false));
+  },
+  stop(){ bgm.pause(); },
+  get playing(){ return !bgm.paused; }
+};
+bgm.addEventListener('play', () => setMusicUI(true));
+bgm.addEventListener('pause', () => setMusicUI(false));
 function setMusicUI(on){
   musicBtn.classList.toggle('playing', on);
   musicBtn.setAttribute('aria-pressed', String(on));
@@ -739,7 +585,7 @@ let opened = false;
 
 function openLetter(){
   if (opened) return; opened = true;
-  try { Waltz.start(); setMusicUI(true); } catch(e) {}
+  Waltz.start();
   musicBtn.classList.add('visible');
   envelope.classList.add('open');
   setTimeout(() => {
@@ -755,9 +601,7 @@ envelope.addEventListener('click', openLetter);
 document.getElementById('openBtn').addEventListener('click', openLetter);
 
 musicBtn.addEventListener('click', () => {
-  const on = !Waltz.playing;
-  on ? Waltz.start() : Waltz.stop();
-  setMusicUI(on);
+  Waltz.playing ? Waltz.stop() : Waltz.start();
 });
 
 function observeReveals(){
